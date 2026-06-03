@@ -1,0 +1,8 @@
+v 3
+d exportables_3way: Automated publication-ready 3-Way Cross-Tabulations exported to Excel
+d Author: Ashiqur Rahman Rony
+d Email: ashiqurrahman.stat@gmail.com
+d Organization: Development Research Initiative (dRi)
+d Distribution-Date: 20260603
+f exportables_3way.ado
+f exportables_3way.sthlp
