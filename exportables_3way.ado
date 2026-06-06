@@ -1,4 +1,4 @@
-*! version 3.3.0
+*! version 3.4.1
 *! exportables_3way.ado
 *! Author: Ashiqur Rahman Rony
 *! Email: ashiqurrahman.stat@gmail.com
@@ -41,7 +41,7 @@ program define exportables_3way
     }
 
     * ----------------------------------------------------------------
-    * STEP 4: LEVELS
+    * STEP 4: LEVELS & COLUMN POSITIONS
     * ----------------------------------------------------------------
     quietly levelsof `by',     local(by_levels)
     quietly levelsof `strata', local(strata_levels)
@@ -49,12 +49,19 @@ program define exportables_3way
     local n_strata : word count `strata_levels'
 
     local cols_per_group  = `n_strata' * 2
-    local grand_total_col = 3 + (`n_by' * `cols_per_group')
-    local gt_n_let : word `grand_total_col'      of `letters'
-    local gt_p_let : word `=`grand_total_col'+1' of `letters'
+    local control_total_col = 3 + (`n_by' * `cols_per_group')
+    local treat_total_col   = `control_total_col' + 2
+    local grand_total_col   = `treat_total_col' + 2
+
+    local ct_n_let : word `control_total_col'      of `letters'
+    local ct_p_let : word `=`control_total_col'+1' of `letters'
+    local tt_n_let : word `treat_total_col'        of `letters'
+    local tt_p_let : word `=`treat_total_col'+1'   of `letters'
+    local gt_n_let : word `grand_total_col'        of `letters'
+    local gt_p_let : word `=`grand_total_col'+1'   of `letters'
 
     * ----------------------------------------------------------------
-    * STEP 5: PRE-SCAN — one ds call, cache everything
+    * STEP 5: PRE-SCAN
     * ----------------------------------------------------------------
     quietly ds
     local allvars `r(varlist)'
@@ -93,17 +100,17 @@ program define exportables_3way
     local n_eligible : word count `eligible_vars'
 
     * ----------------------------------------------------------------
-    * STEP 6: SETUP EXCEL — one open, never reopened
+    * SETUP EXCEL
     * ----------------------------------------------------------------
     quietly putexcel set "`using'", replace sheet("3Way_Analysis")
     local row        = 1
     local tablecount = 0
 
     * ----------------------------------------------------------------
-    * STEP 7: STATA PROGRESS DISPLAY
+    * PROGRESS DISPLAY
     * ----------------------------------------------------------------
     di as txt "{hline 65}"
-    di as txt "  exportables_3way"
+    di as txt "  exportables_3way v3.4.1"
     di as txt "  Eligible variables : " as result `n_eligible'
     di as txt "  By variable        : " as result "`by'"
     di as txt "  Strata variable    : " as result "`strata'"
@@ -111,8 +118,7 @@ program define exportables_3way
     di as txt "{hline 65}"
 
     * ----------------------------------------------------------------
-    * STEP 8: DEFINE SHORTHAND STYLE LOCALS
-    * (avoids repeating long option strings thousands of times)
+    * STYLES
     * ----------------------------------------------------------------
     local hdr  font("Garamond", 10) bold border(all)
     local dat  font("Garamond", 10) border(all)
@@ -120,7 +126,7 @@ program define exportables_3way
     local pfmt nformat("0.00")
 
     * ----------------------------------------------------------------
-    * STEP 9: MAIN LOOP
+    * MAIN LOOP
     * ----------------------------------------------------------------
     local processed = 0
     local type_idx  = 0
@@ -157,8 +163,12 @@ program define exportables_3way
             quietly putexcel `s_let'`row' = "`blbl'", `hdr'
             local col_idx = `col_idx' + `cols_per_group'
         }
+        quietly putexcel `ct_n_let'`row':`ct_p_let'`row', merge
+        quietly putexcel `ct_n_let'`row' = "Total Control", `hdr'
+        quietly putexcel `tt_n_let'`row':`tt_p_let'`row', merge
+        quietly putexcel `tt_n_let'`row' = "Total Treatment", `hdr'
         quietly putexcel `gt_n_let'`row':`gt_p_let'`row', merge
-        quietly putexcel `gt_n_let'`row' = "Total", `hdr'
+        quietly putexcel `gt_n_let'`row' = "Grand Total", `hdr'
         local ++row
 
         * TIER 2
@@ -177,6 +187,10 @@ program define exportables_3way
                 local col_idx = `col_idx' + 2
             }
         }
+        quietly putexcel `ct_n_let'`row':`ct_p_let'`row', merge
+        quietly putexcel `ct_n_let'`row' = "", `hdr'
+        quietly putexcel `tt_n_let'`row':`tt_p_let'`row', merge
+        quietly putexcel `tt_n_let'`row' = "", `hdr'
         quietly putexcel `gt_n_let'`row':`gt_p_let'`row', merge
         quietly putexcel `gt_n_let'`row' = "", `hdr'
         local ++row
@@ -195,6 +209,10 @@ program define exportables_3way
                 local col_idx = `col_idx' + 2
             }
         }
+        quietly putexcel `ct_n_let'`row' = "n", `hdr'
+        quietly putexcel `ct_p_let'`row' = "%", `hdr'
+        quietly putexcel `tt_n_let'`row' = "n", `hdr'
+        quietly putexcel `tt_p_let'`row' = "%", `hdr'
         quietly putexcel `gt_n_let'`row' = "n", `hdr'
         quietly putexcel `gt_p_let'`row' = "%", `hdr'
         local ++row
@@ -224,6 +242,12 @@ program define exportables_3way
                         local denom_`b'_`s' = r(N)
                     }
                 }
+                foreach b of local by_levels {
+                    local denom_`b'_total = 0
+                    foreach s of local strata_levels {
+                        local denom_`b'_total = `denom_`b'_total' + `denom_`b'_`s''
+                    }
+                }
                 count if __tmp_case == 1
                 local denom_grand = r(N)
                 drop __tmp_case
@@ -240,8 +264,7 @@ program define exportables_3way
                     foreach s of local strata_levels {
                         quietly count if `c'==1 & `by'==`b' & `strata'==`s'
                         local freq = r(N)
-                        local pct  = cond(`denom_`b'_`s''>0, ///
-                                     round(100*`freq'/`denom_`b'_`s'', 0.01), 0)
+                        local pct  = cond(`denom_`b'_`s''>0, round(100*`freq'/`denom_`b'_`s'', 0.01), 0)
                         local n_let : word `col_idx'      of `letters'
                         local p_let : word `=`col_idx'+1' of `letters'
                         quietly putexcel `n_let'`row' = `freq', `dat' `nfmt'
@@ -249,10 +272,27 @@ program define exportables_3way
                         local col_idx = `col_idx' + 2
                     }
                 }
+
+                * Total Control & Total Treatment
+                local b_idx = 1
+                foreach b of local by_levels {
+                    local freq_b = 0
+                    foreach s of local strata_levels {
+                        quietly count if `c'==1 & `by'==`b' & `strata'==`s'
+                        local freq_b = `freq_b' + r(N)
+                    }
+                    local pct_b = cond(`denom_`b'_total'>0, round(100*`freq_b'/`denom_`b'_total', 0.01), 0)
+                    local n_let = cond(`b_idx'==1, "`ct_n_let'", "`tt_n_let'")
+                    local p_let = cond(`b_idx'==1, "`ct_p_let'", "`tt_p_let'")
+                    quietly putexcel `n_let'`row' = `freq_b', `dat' `nfmt'
+                    quietly putexcel `p_let'`row' = `pct_b',  `dat' `pfmt'
+                    local ++b_idx
+                }
+
+                * Grand Total
                 quietly count if `c'==1
                 local freq_g = r(N)
-                local pct_g  = cond(`denom_grand'>0, ///
-                               round(100*`freq_g'/`denom_grand', 0.01), 0)
+                local pct_g  = cond(`denom_grand'>0, round(100*`freq_g'/`denom_grand', 0.01), 0)
                 quietly putexcel `gt_n_let'`row' = `freq_g', `dat' `nfmt'
                 quietly putexcel `gt_p_let'`row' = `pct_g',  `dat' `pfmt'
                 local ++row
@@ -269,6 +309,14 @@ program define exportables_3way
                     quietly putexcel `p_let'`row' = "", `hdr'
                     local col_idx = `col_idx' + 2
                 }
+            }
+            local b_idx = 1
+            foreach b of local by_levels {
+                local n_let = cond(`b_idx'==1, "`ct_n_let'", "`tt_n_let'")
+                local p_let = cond(`b_idx'==1, "`ct_p_let'", "`tt_p_let'")
+                quietly putexcel `n_let'`row' = `denom_`b'_total', `hdr' `nfmt'
+                quietly putexcel `p_let'`row' = "", `hdr'
+                local ++b_idx
             }
             quietly putexcel `gt_n_let'`row' = `denom_grand', `hdr' `nfmt'
             quietly putexcel `gt_p_let'`row' = "", `hdr'
@@ -303,8 +351,7 @@ program define exportables_3way
                     foreach opt of local options {
                         quietly count if `v'==`opt' & `by'==`b' & `strata'==`s'
                         local f = r(N)
-                        local p = cond(`denom_`b'_`s''>0, ///
-                                   round(100*`f'/`denom_`b'_`s'', 0.01), 0)
+                        local p = cond(`denom_`b'_`s''>0, round(100*`f'/`denom_`b'_`s'', 0.01), 0)
                         local f_`b'_`s'_`opt' = `f'
                         local p_`b'_`s'_`opt' = `p'
                         local sum_`b'_`s' = `sum_`b'_`s'' + `p'
@@ -315,6 +362,28 @@ program define exportables_3way
                     }
                     local resid_`b'_`s' = round(100 - `sum_`b'_`s'', 0.01)
                 }
+            }
+
+            * Group totals (Control & Treatment)
+            foreach b of local by_levels {
+                quietly count if !missing(`v') & `by'==`b'
+                local denom_`b'_total = r(N)
+                local sum_`b'_total = 0
+                local maxfreq_`b'_total = -1
+                local maxopt_`b'_total = .
+                foreach opt of local options {
+                    quietly count if `v'==`opt' & `by'==`b'
+                    local f = r(N)
+                    local p = cond(`denom_`b'_total'>0, round(100*`f'/`denom_`b'_total', 0.01), 0)
+                    local f_`b'_total_`opt' = `f'
+                    local p_`b'_total_`opt' = `p'
+                    local sum_`b'_total = `sum_`b'_total' + `p'
+                    if `f' > `maxfreq_`b'_total' {
+                        local maxfreq_`b'_total = `f'
+                        local maxopt_`b'_total = `opt'
+                    }
+                }
+                local resid_`b'_total = round(100 - `sum_`b'_total', 0.01)
             }
 
             * Grand total
@@ -357,6 +426,21 @@ program define exportables_3way
                         local col_idx = `col_idx' + 2
                     }
                 }
+
+                * Control & Treatment Totals
+                local b_idx = 1
+                foreach b of local by_levels {
+                    local fv = `f_`b'_total_`opt''
+                    local pv = `p_`b'_total_`opt''
+                    if `opt'==`maxopt_`b'_total' local pv = `pv' + `resid_`b'_total'
+                    local n_let = cond(`b_idx'==1, "`ct_n_let'", "`tt_n_let'")
+                    local p_let = cond(`b_idx'==1, "`ct_p_let'", "`tt_p_let'")
+                    quietly putexcel `n_let'`row' = `fv', `dat' `nfmt'
+                    quietly putexcel `p_let'`row' = `pv', `dat' `pfmt'
+                    local ++b_idx
+                }
+
+                * Grand Total
                 local fv = `f_grand_`opt''
                 local pv = `p_grand_`opt''
                 if `opt'==`maxopt_grand' local pv = `pv' + `resid_grand'
@@ -376,6 +460,14 @@ program define exportables_3way
                     quietly putexcel `p_let'`row' = 100, `hdr' `pfmt'
                     local col_idx = `col_idx' + 2
                 }
+            }
+            local b_idx = 1
+            foreach b of local by_levels {
+                local n_let = cond(`b_idx'==1, "`ct_n_let'", "`tt_n_let'")
+                local p_let = cond(`b_idx'==1, "`ct_p_let'", "`tt_p_let'")
+                quietly putexcel `n_let'`row' = `denom_`b'_total', `hdr' `nfmt'
+                quietly putexcel `p_let'`row' = 100, `hdr' `pfmt'
+                local ++b_idx
             }
             quietly putexcel `gt_n_let'`row' = `denom_grand', `hdr' `nfmt'
             quietly putexcel `gt_p_let'`row' = 100, `hdr' `pfmt'
